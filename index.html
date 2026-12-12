@@ -50,6 +50,12 @@
   .dot { width:7px; height:7px; border-radius:50%; background:var(--mute); }
   .sync[data-s="ok"] .dot { background:#3ddc84; } .sync[data-s="wait"] .dot { background:var(--warn); } .sync[data-s="bad"] .dot { background:var(--bad); }
 
+  /* account selector */
+  .account-pill { display:flex; align-items:center; gap:8px; height:36px; padding:0 12px; border-radius:99px; background:var(--surface); font-size:13px; color:var(--ink); font-weight:500;
+                  transition:transform .12s var(--ease-out), background-color .12s; }
+  .account-pill:active { transform:scale(.96); }
+  .account-pill .sw { width:8px; height:8px; border-radius:50%; }
+
   /* hero */
   .label { margin:20px 0 2px; font-size:14px; color:var(--mute); }
   .total { margin:0; font-size:clamp(48px, 15vw, 68px); font-weight:700; letter-spacing:-.045em; line-height:1; }
@@ -147,6 +153,21 @@
   .tools { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:20px; }
   .tools button { height:48px; border-radius:12px; background:var(--surface-2); font-size:15px; }
 
+  /* account list */
+  .acc-list { margin-top:12px; }
+  .acc-row { display:flex; align-items:center; justify-content:space-between; padding:14px 16px; background:var(--surface-2); border-radius:12px; margin-bottom:8px; }
+  .acc-row:last-child { margin-bottom:0; }
+  .acc-info { display:flex; align-items:center; gap:12px; }
+  .acc-info .sw { width:12px; height:12px; border-radius:50%; }
+  .acc-info .name { font-weight:500; }
+  .acc-info .bal { color:var(--mute); font-size:13px; }
+  .acc-actions { display:flex; gap:8px; }
+  .acc-actions button { height:36px; padding:0 12px; border-radius:8px; background:var(--surface); font-size:13px; }
+  .acc-actions button:active { background:var(--surface-2); }
+  .acc-form { display:grid; gap:10px; margin-top:12px; }
+  .acc-form .field { margin:0; }
+  .acc-form input { height:48px; }
+
   /* toast */
   .toast { position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 96px); display:flex; align-items:center; gap:16px;
            padding:10px 10px 10px 18px; border-radius:16px; background:var(--ink); color:var(--bg); font-size:15px;
@@ -155,7 +176,7 @@
   .toast button { height:36px; padding:0 14px; border-radius:10px; background:color-mix(in srgb, var(--bg) 12%, transparent); font-weight:600; }
 
   @media (hover: hover) and (pointer: fine) {
-    .icon-btn:hover, .chip:hover { background:var(--surface-2); }
+    .icon-btn:hover, .chip:hover, .account-pill:hover { background:var(--surface-2); }
     .keys button:hover { background:color-mix(in srgb, var(--ink) 8%, var(--surface-2)); }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -177,6 +198,9 @@
     </div>
     <button class="sync" id="sync" type="button" data-s="local"><span class="dot"></span><span id="status">Local</span></button>
   </header>
+
+  <!-- Account selector -->
+  <div id="account-bar" style="display:none; margin-top:12px;"></div>
 
   <p class="label" id="spent-label">Spent</p>
   <p class="total num" id="total" aria-live="polite"></p>
@@ -247,16 +271,38 @@
   <input id="file" type="file" accept=".csv,text/csv" hidden>
 </section>
 
+<section class="sheet" id="accounts" role="dialog" aria-modal="true" aria-labelledby="accounts-title" inert>
+  <div class="grab">
+    <h2 id="accounts-title">Accounts</h2>
+    <button class="icon-btn" type="button" data-close aria-label="Close">
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>
+    </button>
+  </div>
+  <div class="acc-list" id="acc-list"></div>
+  <form class="acc-form" id="acc-form">
+    <label class="field">Account name
+      <input id="acc-name" type="text" placeholder="e.g., Cash, UPI, Card" autocomplete="off">
+    </label>
+    <label class="field">Color
+      <input id="acc-color" type="color" value="#d4ff4f" style="height:48px; padding:4px;">
+    </label>
+    <button class="save" id="acc-add" type="submit">Add account</button>
+  </form>
+</section>
+
 <div class="toast" id="toast" role="status"><span id="toast-text"></span><button type="button" id="undo">Undo</button></div>
 
 <script>
-const KEY = 'expenses-v1', CFG = 'sync-v1', LAST_CAT = 'last-cat-v1';
+const KEY = 'expenses-v1', CFG = 'sync-v1', LAST_CAT = 'last-cat-v1', ACC_KEY = 'accounts-v1', ACC_SEL = 'account-sel-v1';
 const CATS = { Food:'#ff9f43', Transport:'#4fb3ff', Bills:'#ffd43b', Shopping:'#ff6b9a', Health:'#3ddc84', Fun:'#2dd4bf', Other:'#9ca3af' };
 const $ = id => document.getElementById(id);
-// ids were numbers before sync existed; String() keeps old entries deletable
 const load = () => { try { return (JSON.parse(localStorage.getItem(KEY)) || []).map(e => ({ ...e, id: String(e.id) })); } catch { return []; } };
 const save = d => localStorage.setItem(KEY, JSON.stringify(d));
 const cfg = () => { try { return JSON.parse(localStorage.getItem(CFG)); } catch { return null; } };
+const loadAccounts = () => { try { return JSON.parse(localStorage.getItem(ACC_KEY)) || []; } catch { return []; } };
+const saveAccounts = a => localStorage.setItem(ACC_KEY, JSON.stringify(a));
+const loadSelAccount = () => { try { return localStorage.getItem(ACC_SEL); } catch { return null; } };
+const saveSelAccount = a => localStorage.setItem(ACC_SEL, a);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 const fmt = n => n.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
 const money = n => '₹' + fmt(n);
@@ -270,7 +316,6 @@ let view = today().slice(0,7), filter = null, justAdded = null, undoItem = null,
 const addMonths = (ym, k) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const monthName = (ym, opts) => new Date(ym + '-01T00:00').toLocaleString(undefined, opts);
 
-// Items: {id, date, amount, cat, note, pending?: 'add'|'delete'}. Pending items are not yet on the Sheet.
 // MERGE-START
 function merge(server, local) {
   const dels = new Set(local.filter(e => e.pending === 'delete').map(e => e.id));
@@ -293,8 +338,24 @@ function countTo(n) {
   requestAnimationFrame(step);
 }
 
+function renderAccountBar() {
+  const accounts = loadAccounts();
+  if (accounts.length <= 1) { $('account-bar').style.display = 'none'; return; }
+  const sel = loadSelAccount() || accounts[0].id;
+  const acc = accounts.find(a => a.id === sel) || accounts[0];
+  $('account-bar').style.display = 'flex';
+  $('account-bar').innerHTML = `
+    <button class="account-pill" id="acc-pill" type="button" style="--c:${esc(acc.color)}" aria-haspopup="dialog" aria-controls="accounts">
+      <span class="sw" style="background:${esc(acc.color)}"></span>
+      ${esc(acc.name)}
+    </button>`;
+  $('acc-pill').onclick = () => openS($('accounts'), $('acc-name'));
+}
+
 function render() {
-  const all = visible(), month = all.filter(e => e.date.startsWith(view));
+  const selAcc = loadSelAccount();
+  const all = visible().filter(e => !selAcc || e.acc === selAcc);
+  const month = all.filter(e => e.date.startsWith(view));
   const isNow = view === today().slice(0,7);
   $('month').textContent = monthName(view, { month:'long', year: isNow ? undefined : 'numeric' });
   $('next').disabled = isNow;
@@ -345,6 +406,9 @@ function render() {
   const waiting = load().filter(e => e.pending).length;
   if (!cfg()) status('Local', 'local');
   else if (waiting) status(`${waiting} to sync`, 'wait');
+
+  renderAccountBar();
+  renderAccountList();
 }
 
 /* ---------- sync (unchanged behaviour) ---------- */
@@ -355,7 +419,6 @@ async function sync() {
   syncing = true;
   let ok = false;
   try {
-    // text/plain body keeps it a simple request, so Apps Script needs no CORS preflight
     for (const e of load().filter(e => e.pending)) {
       const body = e.pending === 'delete' ? { action:'delete', id:e.id } : { action:'add', ...e };
       const r = await fetch(c.url, { method:'POST', body: JSON.stringify({ ...body, secret: c.secret }) });
@@ -375,14 +438,12 @@ async function sync() {
     render();
     status(err.message === 'denied' ? 'Wrong secret' : navigator.onLine ? 'Sync failed' : 'Offline', 'bad');
   } finally { syncing = false; }
-  // an add or delete made while this sync ran is still pending: send it now
   if (ok && load().some(e => e.pending)) sync();
 }
 
 /* ---------- delete with undo ---------- */
 function commitDelete(id) {
   const data = load(), e = data.find(x => x.id === id);
-  // never sent: drop it here; on the Sheet: queue the delete
   save(e && e.pending === 'add' ? data.filter(x => x.id !== id) : data.map(x => x.id === id ? { ...x, pending:'delete' } : x));
 }
 let toastTimer;
@@ -409,7 +470,6 @@ $('list').addEventListener('pointerdown', ev => {
     if (!axis) { if (Math.hypot(mx, my) < 10) return; axis = Math.abs(mx) > Math.abs(my) ? 'x' : 'y'; if (axis === 'x') { row.setPointerCapture(e.pointerId); row.classList.add('drag'); } }
     if (axis !== 'x') return;
     vx = (e.clientX - lastX) / Math.max(1, e.timeStamp - lastT); lastX = e.clientX; lastT = e.timeStamp;
-    // left follows the finger 1:1; right rubber-bands
     dx = mx < 0 ? mx : (mx * 40) / (40 + mx);
     row.style.transform = `translateX(${dx}px)`;
   };
@@ -450,7 +510,7 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeS);
 document.addEventListener('keydown', e => {
   if (!openSheet) return;
   if (e.key === 'Escape') return closeS();
-  if (e.key === 'Tab') { // keep focus inside the open sheet
+  if (e.key === 'Tab') {
     const f = [...openSheet.querySelectorAll('button:not(:disabled), input, [tabindex]')].filter(x => x.offsetParent !== null);
     if (!f.length) return;
     if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f.at(-1).focus(); }
@@ -474,7 +534,7 @@ document.querySelectorAll('.grab').forEach(grab => grab.addEventListener('pointe
   const move = e => {
     const d = e.clientY - y0;
     v = (e.clientY - lastY) / Math.max(1, e.timeStamp - lastT); lastY = e.clientY; lastT = e.timeStamp;
-    y = d > 0 ? d : (d * 20) / (20 - d); // up past the top resists
+    y = d > 0 ? d : (d * 20) / (20 - d);
     sh.style.transform = `translateY(${y}px)`;
     $('scrim').style.opacity = String(Math.max(0, 1 - y / h));
   };
@@ -517,12 +577,66 @@ $('note').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventD
 $('save').onclick = () => {
   const amount = parseFloat(amt);
   if (!(amount > 0)) return nope();
-  const e = { id: newId(), amount, cat, note: $('note').value.trim(), date: $('date').value || today(), pending:'add' };
+  const selAcc = loadSelAccount() || (loadAccounts()[0] || {id:''}).id;
+  const e = { id: newId(), amount, cat, note: $('note').value.trim(), date: $('date').value || today(), acc: selAcc, pending:'add' };
   save(load().concat(e));
   localStorage.setItem(LAST_CAT, cat);
   justAdded = e.id; view = e.date.slice(0,7); filter = null;
   navigator.vibrate?.(8);
   closeS(); render(); sync();
+};
+
+/* ---------- accounts sheet ---------- */
+function renderAccountList() {
+  const accounts = loadAccounts();
+  const sel = loadSelAccount();
+  $('acc-list').innerHTML = accounts.map(a => `
+    <div class="acc-row" data-id="${esc(a.id)}">
+      <div class="acc-info">
+        <span class="sw" style="background:${esc(a.color)}"></span>
+        <span class="name">${esc(a.name)}</span>
+        <span class="bal">${money(sum(load().filter(e => e.acc === a.id)))}</span>
+      </div>
+      <div class="acc-actions">
+        <button type="button" data-sel="${esc(a.id)}" ${sel === a.id ? 'disabled' : ''}>${sel === a.id ? 'Selected' : 'Select'}</button>
+        <button type="button" data-del="${esc(a.id)}" class="bad" style="color:var(--bad)">Delete</button>
+      </div>
+    </div>`).join('');
+}
+
+function paintAccounts() {
+  renderAccountList();
+  document.querySelectorAll('[data-sel]').forEach(b => b.onclick = () => {
+    saveSelAccount(b.dataset.sel);
+    render();
+    closeS();
+  });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    const id = b.dataset.del;
+    const acc = loadAccounts().find(a => a.id === id);
+    if (!acc) return;
+    if (!confirm(`Delete "${acc.name}"? Expenses in it will become unassigned.`)) return;
+    const updated = loadAccounts().filter(a => a.id !== id);
+    saveAccounts(updated);
+    // unassign expenses
+    save(load().map(e => e.acc === id ? { ...e, acc: '' } : e));
+    if (loadSelAccount() === id) saveSelAccount(updated[0]?.id || '');
+    render();
+  });
+  $('acc-add').onclick = e => { e.preventDefault(); };
+}
+$('acc-form').onsubmit = ev => {
+  ev.preventDefault();
+  const name = $('acc-name').value.trim();
+  const col = $('acc-color').value;
+  if (!name) return;
+  const accounts = loadAccounts();
+  const newAcc = { id: newId(), name, color: col };
+  saveAccounts(accounts.concat(newAcc));
+  if (!loadSelAccount()) saveSelAccount(newAcc.id);
+  $('acc-name').value = '';
+  render();
+  closeS();
 };
 
 /* ---------- settings sheet ---------- */
@@ -532,21 +646,18 @@ $('cfg').onsubmit = ev => {
   const url = $('url').value.trim(), secret = $('secret').value;
   if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) { $('cfg-note').textContent = 'The URL must start with https://script.google.com and end in /exec.'; $('cfg-note').classList.add('bad'); return; }
   localStorage.setItem(CFG, JSON.stringify({ url, secret }));
-  // local-only entries become pending adds so they reach the Sheet
   save(load().map(e => e.pending ? e : { ...e, pending:'add' }));
   $('cfg-note').textContent = 'Connected. Expenses sync whenever you are online.'; $('cfg-note').classList.remove('bad');
   closeS(); sync();
 };
 
-// Leading = + - @ would run as a formula when the CSV is opened in Sheets or Excel.
 const q = s => '"' + String(s).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
 $('csv').onclick = () => {
-  const rows = ['date,amount,category,note', ...visible().map(e => [e.date, e.amount, q(e.cat), q(e.note)].join(','))];
+  const rows = ['date,amount,category,note,account', ...visible().map(e => [e.date, e.amount, q(e.cat), q(e.note), q(e.acc || '')].join(','))];
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type:'text/csv' }));
   a.download = 'expenses.csv'; a.click();
 };
-// Parses what Export writes (quoted fields, "" escapes). Not a general CSV parser.
 function parseLine(l) {
   const out = []; let cur = '', inq = false;
   for (let i = 0; i < l.length; i++) {
@@ -559,12 +670,12 @@ function parseLine(l) {
 $('imp').onclick = () => $('file').click();
 $('file').onchange = async () => {
   const f = $('file').files[0]; if (!f) return;
-  const data = load(), sig = e => [e.date, e.amount, e.cat, e.note].join('|');
+  const data = load(), sig = e => [e.date, e.amount, e.cat, e.note, e.acc || ''].join('|');
   const seen = new Set(data.map(sig));
   let n = 0, skipped = 0;
   (await f.text()).split(/\r?\n/).slice(1).forEach(l => {
-    const [date, amt, cat, rawNote = ''] = parseLine(l);
-    const e = { id: newId(), amount: parseFloat(amt), cat: cat || 'Other', note: rawNote.replace(/^'(?=[=+\-@])/, ''), date, pending:'add' };
+    const [date, amt, cat, rawNote = '', rawAcc = ''] = parseLine(l);
+    const e = { id: newId(), amount: parseFloat(amt), cat: cat || 'Other', note: rawNote.replace(/^'(?=[=+\-@])/, ''), date, acc: rawAcc || '', pending:'add' };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(e.amount > 0)) return;
     if (seen.has(sig(e))) { skipped++; return; }
     seen.add(sig(e)); data.push(e); n++;
